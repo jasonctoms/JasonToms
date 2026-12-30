@@ -1,7 +1,3 @@
-@file:OptIn(ExperimentalWasmDsl::class)
-
-import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
-import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.targets.js.webpack.KotlinWebpackConfig
 
@@ -10,10 +6,9 @@ plugins {
     alias(libs.plugins.androidLibrary)
     alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.compose.compiler)
+    // Blog post indexing and static SEO file generation (GenerateBlogIndex, GenerateSeoFiles tasks).
+    id("blog-seo")
 }
-
-// Blog post indexing and static SEO file generation (GenerateBlogIndex, GenerateSeoFiles tasks).
-apply(from = "blog-seo.gradle.kts")
 
 kotlin {
     wasmJs {
@@ -74,7 +69,7 @@ kotlin {
             implementation(libs.ktor.darwin)
         }
         androidMain.dependencies {
-            implementation("org.jetbrains.compose.ui:ui-tooling:1.12.0")
+            implementation(libs.ui.tooling)
         }
         wasmJsMain {
             resources.srcDir(tasks.named("generateSeoFiles"))

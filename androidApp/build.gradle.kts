@@ -1,6 +1,3 @@
-import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
-import org.jetbrains.kotlin.gradle.internal.builtins.StandardNames.FqNames.target
-
 plugins {
     alias(libs.plugins.androidApplication)
     alias(libs.plugins.compose.multiplatform)

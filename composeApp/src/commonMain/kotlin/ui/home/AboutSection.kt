@@ -12,7 +12,7 @@ import jasontoms.composeapp.generated.resources.Res
 import jasontoms.composeapp.generated.resources.about_title
 import jasontoms.composeapp.generated.resources.bio
 import kotlinx.datetime.LocalDate
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.minus
 import kotlinx.datetime.todayIn
 import org.jetbrains.compose.resources.stringResource
@@ -66,7 +66,7 @@ data class CareerYears(val makingApps: Int, val asEngineer: Int)
 @OptIn(ExperimentalTime::class)
 @Composable
 fun rememberCareerYears(): CareerYears = remember {
-    val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
+    val today = Clock.System.todayIn(TimeZoneContext.System.currentTimeZone())
     val graduation = LocalDate(2013, 5, 17)
     val firstAndroidJob = LocalDate(2016, 8, 1)
     CareerYears(
