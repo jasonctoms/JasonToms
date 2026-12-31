@@ -68,7 +68,7 @@ data class BlogPostFile(val date: LocalDate, val title: String, val body: String
  * A small, purpose-built markdown-to-HTML converter for the static post pages [GenerateSeoFiles]
  * generates. It only needs to cover what the posts in this repo actually use (see the Markdown
  * renderer's own preview content in `BlogScreen.kt` for the same list): headings, bold, italic,
- * inline code, links, blockquotes, fenced code blocks and bullet lists. It is not a full CommonMark
+ * inline code, links, images, blockquotes, fenced code blocks and bullet lists. It is not a full CommonMark
  * implementation — the interactive app still renders the real thing via `markdown-renderer`; this
  * output only has to be honest, readable text for a crawler, not pixel-identical to it.
  */
@@ -77,6 +77,7 @@ object SimpleMarkdown {
     private val bullet = Regex("""^\s*[-*]\s+(.*)$""")
     private val blockquote = Regex("""^>\s?(.*)$""")
     private val fence = Regex("""^```.*$""")
+    private val image = Regex("""!\[([^]]*)]\(\s*<?(https?://[^)\s>]+)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)""")
     private val link = Regex("""\[([^]]+)]\(([^)\s]+)\)""")
     private val bold = Regex("""\*\*([^*]+)\*\*|__([^_]+)__""")
     private val italic = Regex("""\*([^*]+)\*|_([^_]+)_""")
@@ -157,11 +158,30 @@ object SimpleMarkdown {
         return html.toString()
     }
 
+    /** An image in a post, with the alt text it was given (which may be blank). */
+    data class PostImage(val url: String, val alt: String)
+
+    /** The first image in the post, ignoring any inside fenced code blocks, or null if it has none. */
+    fun firstImage(markdown: String): PostImage? {
+        var inFence = false
+        for (rawLine in markdown.lines()) {
+            if (fence.matches(rawLine)) {
+                inFence = !inFence
+            } else if (!inFence) {
+                image.find(rawLine)?.let { return PostImage(url = it.groupValues[2], alt = it.groupValues[1]) }
+            }
+        }
+        return null
+    }
+
     /** A plain-text excerpt for meta descriptions: the post's first paragraph, stripped of markup. */
     fun excerpt(markdown: String, maxLength: Int): String {
         val firstParagraph = mutableListOf<String>()
         for (rawLine in markdown.lines()) {
-            val line = rawLine.trim()
+            val withoutImages = image.replace(rawLine, "")
+            // a line holding only an image has no text to excerpt
+            if (withoutImages.isBlank() && rawLine.isNotBlank()) continue
+            val line = withoutImages.trim()
             if (firstParagraph.isEmpty()) {
                 if (line.isBlank() || heading.matches(line) || fence.matches(line)) continue
                 firstParagraph.add(line)
@@ -180,14 +200,32 @@ object SimpleMarkdown {
     }
 
     private fun inline(text: String): String {
+        // finished HTML is swapped for placeholders, so the underscores and asterisks in URLs and
+        // code aren't mistaken for the emphasis markers handled below
+        val finished = mutableListOf<String>()
+        fun protect(html: String): String {
+            finished += html
+            return "\u0000${finished.lastIndex}\u0000"
+        }
+
         var result = escapeHtml(text)
-        // code spans first, so their contents aren't mistaken for emphasis markers below
-        result = inlineCode.replace(result) { "<code>${it.groupValues[1]}</code>" }
-        result = link.replace(result) { "<a href=\"${it.groupValues[2]}\">${it.groupValues[1]}</a>" }
+        result = inlineCode.replace(result) { protect("<code>${it.groupValues[1]}</code>") }
+        // images before links, since an image is a link with a ! in front
+        result = image.replace(result) {
+            val (alt, url) = it.destructured
+            protect("<img src=\"${escapeQuotes(url)}\" alt=\"${escapeQuotes(alt)}\" loading=\"lazy\" style=\"max-width: 100%\">")
+        }
+        result = link.replace(result) { protect("<a href=\"${it.groupValues[2]}\">") + it.groupValues[1] + "</a>" }
         result = bold.replace(result) { "<strong>${it.groupValues[1].ifEmpty { it.groupValues[2] }}</strong>" }
         result = italic.replace(result) { "<em>${it.groupValues[1].ifEmpty { it.groupValues[2] }}</em>" }
+        // newest first, as later HTML can contain earlier placeholders
+        for (index in finished.indices.reversed()) {
+            result = result.replace("\u0000$index\u0000", finished[index])
+        }
         return result
     }
+
+    private fun escapeQuotes(text: String) = text.replace("\"", "&quot;")
 
     private fun escapeHtml(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 }
@@ -361,6 +399,7 @@ abstract class GenerateSeoFiles : DefaultTask() {
         listOf(
             postTitleMarker, postTitleJsonMarker, postDescriptionMarker, postUrlMarker,
             postDateIsoMarker, postDateTextMarker, postBodyMarker, buildVersionMarker,
+            postImageUrlMarker, postImageAltMarker,
         ).forEach { marker ->
                 if (!rawTemplate.contains(marker)) {
                     throw GradleException("${postTemplate.name} is missing the $marker marker")
@@ -370,11 +409,17 @@ abstract class GenerateSeoFiles : DefaultTask() {
         val postsDir = out.resolve("blog").apply { mkdirs() }
         posts.forEach { (date, title, body) ->
             val url = "$baseUrl/blog/$date"
+            // shared links preview the post's first image, or the profile photo if it has none
+            val image = SimpleMarkdown.firstImage(body)
+            val imageUrl = image?.url ?: profileImageUrl
+            val imageAlt = if (image == null) profileImageAlt else image.alt.ifBlank { title }
             var page = rawTemplate
             page = page.replace(postTitleMarker, title.escapedHtml())
             page = page.replace(postTitleJsonMarker, title.escapedJson())
             page = page.replace(postDescriptionMarker, SimpleMarkdown.excerpt(body, maxLength = 160).escapedHtml())
             page = page.replace(postUrlMarker, url)
+            page = page.replace(postImageUrlMarker, imageUrl.escapedXml())
+            page = page.replace(postImageAltMarker, imageAlt.escapedXml())
             page = page.replace(postDateIsoMarker, date.toString())
             page = page.replace(postDateTextMarker, date.format(postDateFormat))
             page = page.replace(postBodyMarker, SimpleMarkdown.toHtml(body))
@@ -396,6 +441,10 @@ abstract class GenerateSeoFiles : DefaultTask() {
         const val postUrlMarker = "<!--POST_URL-->"
         const val postDateIsoMarker = "<!--POST_DATE_ISO-->"
         const val postDateTextMarker = "<!--POST_DATE_TEXT-->"
+        const val postImageUrlMarker = "<!--POST_IMAGE_URL-->"
+        const val postImageAltMarker = "<!--POST_IMAGE_ALT-->"
+        const val profileImageUrl = "https://res.cloudinary.com/dclcigdkv/image/upload/v1754918266/profile_penrh9.webp"
+        const val profileImageAlt = "Portrait of Jason Toms"
         const val postBodyMarker = "<!--POST_BODY-->"
         val postDateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("MMMM d, yyyy", Locale.ENGLISH)
     }
